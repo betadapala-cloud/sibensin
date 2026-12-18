@@ -4,6 +4,7 @@ import {
   onAuthStateChanged,
   User,
 } from 'firebase/auth';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { auth } from './firebaseFirestore';
 
 export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive'];
@@ -14,6 +15,22 @@ DRIVE_SCOPES.forEach((scope) => provider.addScope(scope));
 let isSigningIn = false;
 // Cache the OAuth access token strictly in memory (never in localStorage/sessionStorage)
 let cachedAccessToken: string | null = null;
+
+export class DriveUnauthorizedDomainError extends Error {
+  hostname: string;
+  projectId: string;
+  consoleUrl: string;
+
+  constructor(hostname: string, projectId: string) {
+    super(
+      `Domain "${hostname}" belum terdaftar di Authorized Domains Firebase Auth (Project: ${projectId}).`
+    );
+    this.name = 'DriveUnauthorizedDomainError';
+    this.hostname = hostname;
+    this.projectId = projectId;
+    this.consoleUrl = `https://console.firebase.google.com/project/${projectId}/authentication/settings`;
+  }
+}
 
 export const initDriveAuth = (
   onAuthSuccess?: (user: User, token: string) => void,
@@ -57,6 +74,14 @@ export const googleDriveSignIn = async (): Promise<{
 
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
+  } catch (error: any) {
+    if (error?.code === 'auth/unauthorized-domain') {
+      const hostname =
+        typeof window !== 'undefined' ? window.location.hostname : 'domain-vercel-anda';
+      const projectId = firebaseConfig.projectId || 'gen-lang-client-0513248150';
+      throw new DriveUnauthorizedDomainError(hostname, projectId);
+    }
+    throw error;
   } finally {
     isSigningIn = false;
   }

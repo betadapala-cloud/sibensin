@@ -8,22 +8,26 @@ import {
   EyeOff,
   ShieldAlert,
   ShieldCheck,
+  Loader2,
 } from 'lucide-react';
 import { authenticateAccount, ActiveSession } from '../services/accountAuth';
 
 interface AppScreenClosedViewProps {
-  onOpenScreen: (session: ActiveSession) => void;
+  onOpenScreen: (session: ActiveSession) => Promise<void> | void;
+  closedBy?: string | null;
 }
 
 export const AppScreenClosedView: React.FC<AppScreenClosedViewProps> = ({
   onOpenScreen,
+  closedBy,
 }) => {
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
@@ -39,9 +43,16 @@ export const AppScreenClosedView: React.FC<AppScreenClosedViewProps> = ({
 
     const session = authenticateAccount(username, password);
     if (session) {
-      setPassword('');
-      setErrorMsg('');
-      onOpenScreen(session);
+      setIsSubmitting(true);
+      try {
+        await onOpenScreen(session);
+        setPassword('');
+        setErrorMsg('');
+      } catch {
+        setErrorMsg('Gagal menyinkronkan pembukaan layar ke server. Coba lagi.');
+      } finally {
+        setIsSubmitting(false);
+      }
     } else {
       setErrorMsg('User atau kata sandi Administrator salah. Silakan coba lagi.');
     }
@@ -58,13 +69,13 @@ export const AppScreenClosedView: React.FC<AppScreenClosedViewProps> = ({
           <div>
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-300 uppercase tracking-wider">
               <ShieldCheck className="w-3.5 h-3.5" />
-              SiBensin • Pengamanan Layar
+              SiBensin • Pengamanan Layar Global
             </span>
             <h1 className="text-lg font-extrabold text-white mt-1">
               Layar Aplikasi Ditutup
             </h1>
             <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-              Masuk sebagai Administrator untuk membuka kembali layar aplikasi Rekapitulasi Penggunaan BBM Sekretariat.
+              Aplikasi sedang ditutup untuk seluruh pengakses{closedBy ? ` oleh ${closedBy}` : ''}. Masuk sebagai Administrator untuk membuka kembali layar aplikasi bagi semua pengguna.
             </p>
           </div>
         </div>
@@ -126,15 +137,24 @@ export const AppScreenClosedView: React.FC<AppScreenClosedViewProps> = ({
 
           <button
             type="submit"
-            className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-sm transition-colors cursor-pointer"
+            disabled={isSubmitting}
+            className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-sm transition-colors cursor-pointer disabled:opacity-60"
           >
-            <MonitorCheck className="w-4 h-4" />
-            <span>Buka Layar Aplikasi (Login Administrator)</span>
+            {isSubmitting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <MonitorCheck className="w-4 h-4" />
+            )}
+            <span>
+              {isSubmitting
+                ? 'Membuka Layar...'
+                : 'Buka Layar Aplikasi (Login Administrator)'}
+            </span>
           </button>
         </form>
 
         <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 text-center text-[11px] text-slate-500">
-          Dinas Perumahan dan Kawasan Permukiman • Mode Layar Terkunci
+          Dinas Perumahan dan Kawasan Permukiman • Mode Layar Terkunci Global
         </div>
       </div>
     </div>

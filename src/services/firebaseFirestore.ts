@@ -217,3 +217,93 @@ export function subscribeToCentralDatabase(
     return () => {};
   }
 }
+
+export interface ScreenLockPayload {
+  isScreenClosed: boolean;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export const SCREEN_LOCK_DOC_PATH = 'app_settings/screen_lock';
+
+/**
+ * Fetch the global screen lock status from Cloud Firestore
+ */
+export async function fetchGlobalScreenLock(): Promise<ScreenLockPayload | null> {
+  if (!db) return null;
+  try {
+    const snapshot = await getDoc(doc(db, 'app_settings', 'screen_lock'));
+    if (snapshot.exists()) {
+      const data = snapshot.data();
+      return {
+        isScreenClosed: Boolean(data.isScreenClosed),
+        updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString(),
+        updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : 'admin',
+      };
+    }
+    return null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, SCREEN_LOCK_DOC_PATH);
+    return null;
+  }
+}
+
+/**
+ * Update the global screen lock status in Cloud Firestore so all viewers follow it
+ */
+export async function saveGlobalScreenLock(
+  isScreenClosed: boolean,
+  updatedBy = 'admin'
+): Promise<ScreenLockPayload> {
+  const payload: ScreenLockPayload = {
+    isScreenClosed,
+    updatedAt: new Date().toISOString(),
+    updatedBy,
+  };
+  if (!db) {
+    return payload;
+  }
+  try {
+    await setDoc(doc(db, 'app_settings', 'screen_lock'), payload);
+    return payload;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, SCREEN_LOCK_DOC_PATH);
+    throw error;
+  }
+}
+
+/**
+ * Real-time listener for global screen lock changes across all connected browsers
+ */
+export function subscribeToGlobalScreenLock(
+  onUpdate: (payload: ScreenLockPayload) => void,
+  onError?: (err: Error) => void
+) {
+  if (!db) {
+    return () => {};
+  }
+  try {
+    return onSnapshot(
+      doc(db, 'app_settings', 'screen_lock'),
+      (snapshot) => {
+        if (snapshot.exists()) {
+          const data = snapshot.data();
+          onUpdate({
+            isScreenClosed: Boolean(data.isScreenClosed),
+            updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString(),
+            updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : 'admin',
+          });
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, SCREEN_LOCK_DOC_PATH);
+        if (onError) onError(error);
+      }
+    );
+  } catch (err: any) {
+    handleFirestoreError(err, OperationType.GET, SCREEN_LOCK_DOC_PATH);
+    if (onError) onError(err);
+    return () => {};
+  }
+}
+

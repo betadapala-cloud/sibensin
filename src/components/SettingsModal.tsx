@@ -24,6 +24,8 @@ import {
   MonitorOff,
   MonitorCheck,
   HardDrive,
+  Copy,
+  Check,
 } from 'lucide-react';
 import {
   YearlyStore,
@@ -37,6 +39,7 @@ import {
   googleDriveLogout,
   getDriveAccessToken,
   clearCachedDriveToken,
+  DriveUnauthorizedDomainError,
 } from '../services/googleDriveAuth';
 import {
   TARGET_DRIVE_FOLDER_NAME,
@@ -139,6 +142,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [isLoadingDrive, setIsLoadingDrive] = useState(false);
   const [isExecutingDriveOp, setIsExecutingDriveOp] = useState(false);
   const [driveError, setDriveError] = useState<string | null>(null);
+  const [unauthorizedDomainInfo, setUnauthorizedDomainInfo] = useState<{
+    hostname: string;
+    projectId: string;
+    consoleUrl: string;
+  } | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
   const [sibensinFolder, setSibensinFolder] = useState<DriveFolderInfo | null>(null);
   const [folderChecked, setFolderChecked] = useState(false);
   const [driveFiles, setDriveFiles] = useState<DriveBackupFile[]>([]);
@@ -210,18 +219,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleDriveSignIn = async () => {
     setIsLoggingInDrive(true);
     setDriveError(null);
+    setUnauthorizedDomainInfo(null);
     try {
       const { user, accessToken } = await googleDriveSignIn();
       onDriveAuthSuccess(user, accessToken);
       await loadDriveSibensinData(accessToken);
     } catch (err: any) {
-      const msg =
-        err?.code === 'auth/popup-closed-by-user'
-          ? 'Jendela masuk Google ditutup sebelum selesai.'
-          : err?.message || 'Gagal masuk ke Google Drive. Pastikan pop-up diizinkan.';
-      setDriveError(msg);
+      if (err instanceof DriveUnauthorizedDomainError) {
+        setUnauthorizedDomainInfo({
+          hostname: err.hostname,
+          projectId: err.projectId,
+          consoleUrl: err.consoleUrl,
+        });
+        setDriveError(err.message);
+      } else {
+        const msg =
+          err?.code === 'auth/popup-closed-by-user'
+            ? 'Jendela masuk Google ditutup sebelum selesai.'
+            : err?.code === 'auth/popup-blocked'
+            ? 'Pop-up login diblokir oleh browser. Izinkan pop-up untuk situs ini lalu coba lagi.'
+            : err?.message || 'Gagal masuk ke Google Drive. Pastikan pop-up diizinkan.';
+        setDriveError(msg);
+      }
     } finally {
       setIsLoggingInDrive(false);
+    }
+  };
+
+  const handleCopyHostname = async (hostname: string) => {
+    try {
+      await navigator.clipboard.writeText(hostname);
+      setCopiedDomain(true);
+      setTimeout(() => setCopiedDomain(false), 2500);
+    } catch {
+      showToast(`Salin manual domain: ${hostname}`);
     }
   };
 
@@ -603,10 +634,73 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </p>
                   </div>
 
-                  {driveError && (
+                  {driveError && !unauthorizedDomainInfo && (
                     <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs flex items-center gap-2 text-left">
                       <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
                       <span>{driveError}</span>
+                    </div>
+                  )}
+
+                  {unauthorizedDomainInfo && (
+                    <div className="p-4 bg-amber-50 border border-amber-300 rounded-xl text-left text-xs space-y-3">
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+                        <div className="space-y-1">
+                          <span className="font-bold text-amber-950 block">
+                            Domain Deployment Belum Diotorisasi (auth/unauthorized-domain)
+                          </span>
+                          <p className="text-[11px] text-amber-900 leading-relaxed">
+                            Agar tombol masuk Google bekerja di Vercel, daftarkan domain berikut ke daftar{' '}
+                            <strong>Authorized domains</strong> pada Firebase Console:
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded-lg px-3 py-2">
+                        <code className="text-xs font-mono font-bold text-slate-900 truncate">
+                          {unauthorizedDomainInfo.hostname}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyHostname(unauthorizedDomainInfo.hostname)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md cursor-pointer shrink-0"
+                        >
+                          {copiedDomain ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-600" />
+                              <span>Tersalin</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Salin Domain</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <ol className="list-decimal list-inside text-[11px] text-amber-900 space-y-1 leading-relaxed">
+                        <li>Buka pengaturan Authentication Firebase Console melalui tombol di bawah.</li>
+                        <li>
+                          Pilih tab <strong>Settings → Authorized domains</strong>, lalu klik{' '}
+                          <strong>Add domain</strong>.
+                        </li>
+                        <li>
+                          Tempel domain <strong className="font-mono">{unauthorizedDomainInfo.hostname}</strong> dan simpan, lalu coba login lagi.
+                        </li>
+                      </ol>
+
+                      <div className="flex justify-end">
+                        <a
+                          href={unauthorizedDomainInfo.consoleUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-lg shadow-2xs transition-colors"
+                        >
+                          <span>Buka Authorized Domains Firebase</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
                     </div>
                   )}
 

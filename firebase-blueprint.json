@@ -23,12 +23,36 @@
         }
       },
       "required": ["version", "lastSaved", "yearlyStore"]
+    },
+    "ScreenLockState": {
+      "title": "ScreenLockState",
+      "description": "Status penutup layar aplikasi global agar seluruh pengakses mengikuti status buka/tutup layar dari Administrator",
+      "type": "object",
+      "properties": {
+        "isScreenClosed": {
+          "type": "boolean",
+          "description": "Apakah layar aplikasi sedang ditutup oleh Administrator"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Waktu perubahan status layar terakhir (ISO string)"
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Nama akun administrator yang mengubah status layar"
+        }
+      },
+      "required": ["isScreenClosed", "updatedAt", "updatedBy"]
     }
   },
   "firestore": {
     "/bbm_database/{docId}": {
       "schema": "BbmDatabase",
       "description": "Penyimpanan database terpusat yang dapat diakses publik oleh seluruh pengguna aplikasi"
+    },
+    "/app_settings/{settingId}": {
+      "schema": "ScreenLockState",
+      "description": "Pengaturan status global penutup layar aplikasi untuk seluruh pengakses"
     }
   }
 }

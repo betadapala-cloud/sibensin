@@ -16,6 +16,9 @@ import {
   fetchCentralDatabase,
   saveCentralDatabase,
   subscribeToCentralDatabase,
+  fetchGlobalScreenLock,
+  saveGlobalScreenLock,
+  subscribeToGlobalScreenLock,
 } from './services/firebaseFirestore';
 import {
   ActiveSession,
@@ -79,7 +82,7 @@ export default function App() {
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState<boolean>(false);
   const [passwordModalIntent, setPasswordModalIntent] = useState<'unlock_db' | 'close_screen'>('unlock_db');
 
-  // Application Screen Open/Close Lock State (Administrator Login)
+  // Application Screen Open/Close Lock State (Synchronized Globally via Cloud Firestore)
   const SCREEN_LOCK_STORAGE_KEY = 'sibensin_screen_closed_v1';
   const [isScreenClosed, setIsScreenClosed] = useState<boolean>(() => {
     try {
@@ -88,6 +91,8 @@ export default function App() {
       return false;
     }
   });
+  const [screenClosedBy, setScreenClosedBy] = useState<string | null>(null);
+  const [isCheckingGlobalScreenLock, setIsCheckingGlobalScreenLock] = useState<boolean>(true);
 
   // Google Drive Auth State (Access token strictly in memory)
   const [driveUser, setDriveUser] = useState<User | null>(null);
@@ -171,9 +176,62 @@ export default function App() {
         if (isSubscribed) setIsLoadingCentralDb(false);
       });
 
+    // Setup real-time listener for global screen lock state across all viewers
+    const unsubscribeScreenLock = subscribeToGlobalScreenLock(
+      (payload) => {
+        if (!isSubscribed) return;
+        setIsScreenClosed(payload.isScreenClosed);
+        setScreenClosedBy(payload.updatedBy);
+        setIsCheckingGlobalScreenLock(false);
+        try {
+          if (payload.isScreenClosed) {
+            localStorage.setItem(SCREEN_LOCK_STORAGE_KEY, 'true');
+          } else {
+            localStorage.removeItem(SCREEN_LOCK_STORAGE_KEY);
+          }
+        } catch {
+          // ignore storage errors
+        }
+        if (payload.isScreenClosed) {
+          clearActiveSession();
+          setActiveAccount(null);
+          setIsUnlocked(false);
+          setIsSettingsModalOpen(false);
+          setIsPdfModalOpen(false);
+        }
+      },
+      (err) => {
+        console.warn('Global screen lock listener notice:', err);
+        if (isSubscribed) setIsCheckingGlobalScreenLock(false);
+      }
+    );
+
+    // Initial check of global screen lock state
+    fetchGlobalScreenLock()
+      .then((payload) => {
+        if (!isSubscribed) return;
+        if (payload) {
+          setIsScreenClosed(payload.isScreenClosed);
+          setScreenClosedBy(payload.updatedBy);
+          try {
+            if (payload.isScreenClosed) {
+              localStorage.setItem(SCREEN_LOCK_STORAGE_KEY, 'true');
+            } else {
+              localStorage.removeItem(SCREEN_LOCK_STORAGE_KEY);
+            }
+          } catch {
+            // ignore
+          }
+        }
+      })
+      .finally(() => {
+        if (isSubscribed) setIsCheckingGlobalScreenLock(false);
+      });
+
     return () => {
       isSubscribed = false;
       unsubscribeSnapshot();
+      unsubscribeScreenLock();
     };
   }, []);
 
@@ -365,8 +423,8 @@ export default function App() {
     }
   };
 
-  // Close Application Screen Handler (Requires Administrator Login)
-  const performCloseScreen = useCallback(() => {
+  // Close Application Screen Handler (Synced globally via Firestore for all app users)
+  const performCloseScreen = useCallback(async (closedByLabel = 'admin') => {
     try {
       localStorage.setItem(SCREEN_LOCK_STORAGE_KEY, 'true');
     } catch {
@@ -377,19 +435,31 @@ export default function App() {
     setIsUnlocked(false);
     setIsSettingsModalOpen(false);
     setIsPdfModalOpen(false);
+    setScreenClosedBy(closedByLabel);
     setIsScreenClosed(true);
+
+    try {
+      await saveGlobalScreenLock(true, closedByLabel);
+    } catch (e) {
+      console.warn('Failed to sync screen close state to cloud:', e);
+    }
   }, []);
 
   const handleRequestCloseScreen = () => {
     if (isUnlocked && activeAccount) {
-      performCloseScreen();
+      void performCloseScreen(activeAccount.username);
     } else {
       setPasswordModalIntent('close_screen');
       setIsPasswordModalOpen(true);
     }
   };
 
-  const handleOpenScreenSuccess = (session: ActiveSession) => {
+  const handleOpenScreenSuccess = async (session: ActiveSession) => {
+    try {
+      await saveGlobalScreenLock(false, session.username);
+    } catch (e) {
+      console.warn('Failed to sync screen open state to cloud:', e);
+    }
     try {
       localStorage.removeItem(SCREEN_LOCK_STORAGE_KEY);
     } catch {
@@ -397,14 +467,15 @@ export default function App() {
     }
     setActiveAccount(session);
     setIsUnlocked(true);
+    setScreenClosedBy(session.username);
     setIsScreenClosed(false);
-    triggerToast(`🔓 Layar aplikasi dibuka oleh Administrator (${session.username}).`);
+    triggerToast(`🔓 Layar aplikasi dibuka untuk seluruh pengguna oleh Administrator (${session.username}).`);
   };
 
   const handleUnlockSuccess = (session: ActiveSession) => {
     if (passwordModalIntent === 'close_screen') {
       setPasswordModalIntent('unlock_db');
-      performCloseScreen();
+      void performCloseScreen(session.username);
       return;
     }
     setActiveAccount(session);
@@ -442,8 +513,24 @@ export default function App() {
     window.print();
   };
 
+  if (isCheckingGlobalScreenLock) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4 text-white gap-3">
+        <Loader2 className="w-7 h-7 animate-spin text-blue-400" />
+        <p className="text-xs text-slate-300 font-medium">
+          Memeriksa status layar aplikasi...
+        </p>
+      </div>
+    );
+  }
+
   if (isScreenClosed) {
-    return <AppScreenClosedView onOpenScreen={handleOpenScreenSuccess} />;
+    return (
+      <AppScreenClosedView
+        onOpenScreen={handleOpenScreenSuccess}
+        closedBy={screenClosedBy}
+      />
+    );
   }
 
   return (
