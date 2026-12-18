@@ -23,6 +23,7 @@ interface PasswordModalProps {
   onSuccess: (session: ActiveSession) => void;
   activeAccount?: ActiveSession | null;
   onLockDatabase?: () => void;
+  intent?: 'unlock_db' | 'close_screen';
 }
 
 export const PasswordModal: React.FC<PasswordModalProps> = ({
@@ -31,6 +32,7 @@ export const PasswordModal: React.FC<PasswordModalProps> = ({
   onSuccess,
   activeAccount,
   onLockDatabase,
+  intent = 'unlock_db',
 }) => {
   const [activeTab, setActiveTab] = useState<'login' | 'change'>('login');
   const [username, setUsername] = useState('admin');
@@ -98,7 +100,7 @@ export const PasswordModal: React.FC<PasswordModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-gradient-to-r from-slate-900 to-blue-950 text-white">
@@ -108,10 +110,16 @@ export const PasswordModal: React.FC<PasswordModalProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <span>Kunci Keamanan Database</span>
+                <span>
+                  {intent === 'close_screen'
+                    ? 'Login Administrator — Tutup Layar'
+                    : 'Kunci Keamanan Database'}
+                </span>
               </h3>
               <p className="text-[11px] text-slate-300">
-                Masukkan user & password resmi untuk membuka hak akses edit
+                {intent === 'close_screen'
+                  ? 'Masukkan user & password administrator untuk menutup layar aplikasi'
+                  : 'Masukkan user & password resmi untuk membuka hak akses edit'}
               </p>
             </div>
           </div>
@@ -283,7 +291,9 @@ export const PasswordModal: React.FC<PasswordModalProps> = ({
                       className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors cursor-pointer"
                     >
                       <Unlock className="w-3.5 h-3.5" />
-                      <span>Buka Kunci</span>
+                      <span>
+                        {intent === 'close_screen' ? 'Masuk & Tutup Layar' : 'Buka Kunci'}
+                      </span>
                     </button>
                   </div>
                 </form>

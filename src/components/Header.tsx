@@ -10,6 +10,7 @@ import {
   Layers,
   Loader2,
   UserCheck,
+  MonitorOff,
 } from 'lucide-react';
 import { ActiveSession } from '../services/accountAuth';
 
@@ -19,11 +20,10 @@ interface HeaderProps {
   onOpenSettingsModal: () => void;
   isUnlocked: boolean;
   onToggleLock: () => void;
+  onCloseScreen: () => void;
   onManualSave: () => void;
   lastSavedTime: string | null;
   hasUnsavedChanges: boolean;
-  isDriveConnected?: boolean;
-  userEmail?: string | null;
   isCentralConnected?: boolean;
   isSavingCentral?: boolean;
   activeAccount?: ActiveSession | null;
@@ -35,6 +35,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenSettingsModal,
   isUnlocked,
   onToggleLock,
+  onCloseScreen,
   onManualSave,
   lastSavedTime,
   hasUnsavedChanges,
@@ -151,15 +152,25 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="sm:hidden">Simpan</span>
           </button>
 
-          {/* Settings / Pengaturan Button (Replaces cluttered buttons) */}
+          {/* Settings / Pengaturan Button */}
           <button
             onClick={onOpenSettingsModal}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shadow-2xs cursor-pointer"
-            title="Buka Pengaturan Database & Cadangan"
+            title="Buka Pengaturan Database, Drive SIBENSIN & Layar"
           >
             <Settings className="w-3.5 h-3.5 text-slate-600" />
             <span className="hidden md:inline">Pengaturan</span>
             <span className="md:hidden">Atur</span>
+          </button>
+
+          {/* Close / Lock Application Screen Button (Administrator Login) */}
+          <button
+            onClick={onCloseScreen}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors whitespace-nowrap shadow-2xs cursor-pointer"
+            title="Tutup layar aplikasi (Memerlukan login masuk administrator)"
+          >
+            <MonitorOff className="w-3.5 h-3.5 text-rose-600" />
+            <span className="hidden md:inline">Tutup Layar</span>
           </button>
 
           {/* Quick Print */}

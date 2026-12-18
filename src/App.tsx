@@ -12,15 +12,6 @@ import {
   saveStoredYearlyData,
 } from './data/bbmData';
 import {
-  initAuth,
-  getAccessToken,
-  auth,
-} from './services/googleDriveAuth';
-import {
-  findDatabaseInDrive,
-  uploadDatabaseToDrive,
-} from './services/googleDriveService';
-import {
   testConnection,
   fetchCentralDatabase,
   saveCentralDatabase,
@@ -31,6 +22,7 @@ import {
   getActiveSession,
   clearActiveSession,
 } from './services/accountAuth';
+import { initDriveAuth } from './services/googleDriveAuth';
 import { Header } from './components/Header';
 import { YearSelector } from './components/YearSelector';
 import { KpiCards } from './components/KpiCards';
@@ -42,6 +34,7 @@ import { PdfExportModal } from './components/PdfExportModal';
 import { PrintReportView } from './components/PrintReportView';
 import { PasswordModal } from './components/PasswordModal';
 import { SettingsModal } from './components/SettingsModal';
+import { AppScreenClosedView } from './components/AppScreenClosedView';
 import { PdfExportOptions } from './utils/pdfGenerator';
 import {
   ShieldCheck,
@@ -51,14 +44,11 @@ import {
   Lock,
   Unlock,
   Settings,
-  Cloud,
   Loader2,
   Layers,
   UserCheck,
   Shield,
 } from 'lucide-react';
-
-const STORAGE_AUTOSYNC_KEY = 'sibensin_autosync_drive';
 
 export default function App() {
   const [selectedYear, setSelectedYear] = useState<AppYear>(2026);
@@ -87,17 +77,24 @@ export default function App() {
     return !!getActiveSession();
   });
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState<boolean>(false);
+  const [passwordModalIntent, setPasswordModalIntent] = useState<'unlock_db' | 'close_screen'>('unlock_db');
 
-  // Unified Settings Modal State (Replaces separate DB & Drive modals)
-  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState<boolean>(false);
-
-  // Google Drive Sync State (Personal / Offsite Backup)
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(() => {
-    return localStorage.getItem(STORAGE_AUTOSYNC_KEY) !== 'false';
+  // Application Screen Open/Close Lock State (Administrator Login)
+  const SCREEN_LOCK_STORAGE_KEY = 'sibensin_screen_closed_v1';
+  const [isScreenClosed, setIsScreenClosed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('sibensin_screen_closed_v1') === 'true';
+    } catch {
+      return false;
+    }
   });
-  const [isSyncingDrive, setIsSyncingDrive] = useState<boolean>(false);
-  const [lastDriveSyncTime, setLastDriveSyncTime] = useState<string | null>(null);
+
+  // Google Drive Auth State (Access token strictly in memory)
+  const [driveUser, setDriveUser] = useState<User | null>(null);
+  const [driveToken, setDriveToken] = useState<string | null>(null);
+
+  // Unified Settings Modal State
+  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState<boolean>(false);
 
   // PDF Export Modal State
   const [isPdfModalOpen, setIsPdfModalOpen] = useState<boolean>(false);
@@ -180,62 +177,20 @@ export default function App() {
     };
   }, []);
 
-  // 2. Initialize Firebase Auth for optional Google Drive offsite backup
+  // Google Drive OAuth listener (in-memory token management)
   useEffect(() => {
-    let isSubscribed = true;
-
-    const unsubscribe = initAuth(
-      (user) => {
-        if (!isSubscribed) return;
-        setCurrentUser(user);
+    const unsubscribeDriveAuth = initDriveAuth(
+      (signedInUser, accessToken) => {
+        setDriveUser(signedInUser);
+        setDriveToken(accessToken);
       },
-      () => {
-        if (!isSubscribed) return;
-        setCurrentUser(null);
+      (signedInUser) => {
+        setDriveUser(signedInUser);
+        setDriveToken(null);
       }
     );
-
-    return () => {
-      isSubscribed = false;
-      unsubscribe();
-    };
+    return unsubscribeDriveAuth;
   }, []);
-
-  const handleToggleAutoSync = (enabled: boolean) => {
-    setAutoSyncEnabled(enabled);
-    localStorage.setItem(STORAGE_AUTOSYNC_KEY, enabled ? 'true' : 'false');
-    triggerToast(
-      enabled
-        ? 'Sinkronisasi cadangan Google Drive diaktifkan.'
-        : 'Sinkronisasi cadangan Google Drive dinonaktifkan.'
-    );
-  };
-
-  // Sync to Google Drive helper (Optional personal backup)
-  const syncToDriveIfConnected = useCallback(
-    async (storeToUpload: YearlyStore) => {
-      if (!autoSyncEnabled) return;
-      const token = await getAccessToken();
-      if (!token) return;
-
-      setIsSyncingDrive(true);
-      try {
-        const driveFile = await findDatabaseInDrive(token);
-        const res = await uploadDatabaseToDrive(
-          token,
-          storeToUpload,
-          auth.currentUser?.email || undefined,
-          driveFile?.id
-        );
-        setLastDriveSyncTime(res.modifiedTime);
-      } catch (err) {
-        console.error('Auto sync to Drive failed:', err);
-      } finally {
-        setIsSyncingDrive(false);
-      }
-    },
-    [autoSyncEnabled]
-  );
 
   // Active year dataset & budget
   const currentYearObj = yearlyStore[selectedYear] || DEFAULT_YEARLY_DATA[2026];
@@ -296,7 +251,6 @@ export default function App() {
       console.warn('Auto save to central database notice:', e);
     }
 
-    syncToDriveIfConnected(updated);
     setHasUnsavedChanges(false);
   };
 
@@ -329,11 +283,10 @@ export default function App() {
       console.warn('Auto save budget to central database notice:', e);
     }
 
-    syncToDriveIfConnected(updated);
     setHasUnsavedChanges(false);
   };
 
-  // Manual explicit save action to Central Cloud Firestore + Local + Drive (Guarded by Account Lock)
+  // Manual explicit save action to Central Cloud Firestore + Local (Guarded by Account Lock)
   const handleManualSave = useCallback(async () => {
     if (!isUnlocked) {
       triggerToast('🔒 Database Cloud Firestore terkunci. Silakan masuk dengan user admin untuk menyimpan perubahan.');
@@ -364,26 +317,6 @@ export default function App() {
       triggerToast('Data tersimpan di browser lokal (Koneksi cloud terganggu).');
     } finally {
       setIsSavingCentral(false);
-    }
-
-    // 3. If connected to Google Drive, also backup offsite
-    const token = await getAccessToken();
-    if (token) {
-      setIsSyncingDrive(true);
-      try {
-        const driveFile = await findDatabaseInDrive(token);
-        const res = await uploadDatabaseToDrive(
-          token,
-          currentStore,
-          auth.currentUser?.email || undefined,
-          driveFile?.id
-        );
-        setLastDriveSyncTime(res.modifiedTime);
-      } catch (e) {
-        console.warn('Drive backup notice:', e);
-      } finally {
-        setIsSyncingDrive(false);
-      }
     }
   }, [isUnlocked, activeAccount, triggerToast]);
 
@@ -416,7 +349,6 @@ export default function App() {
       console.warn('Reset sync notice:', e);
     }
 
-    syncToDriveIfConnected(updated);
     triggerToast(`Data tahun ${selectedYear} berhasil dikembalikan ke standar awal dokumen.`);
   };
 
@@ -428,11 +360,53 @@ export default function App() {
       setIsUnlocked(false);
       triggerToast('🔒 Database Cloud Firestore dikunci kembali. Akses kini dalam Mode Baca.');
     } else {
+      setPasswordModalIntent('unlock_db');
       setIsPasswordModalOpen(true);
     }
   };
 
+  // Close Application Screen Handler (Requires Administrator Login)
+  const performCloseScreen = useCallback(() => {
+    try {
+      localStorage.setItem(SCREEN_LOCK_STORAGE_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
+    clearActiveSession();
+    setActiveAccount(null);
+    setIsUnlocked(false);
+    setIsSettingsModalOpen(false);
+    setIsPdfModalOpen(false);
+    setIsScreenClosed(true);
+  }, []);
+
+  const handleRequestCloseScreen = () => {
+    if (isUnlocked && activeAccount) {
+      performCloseScreen();
+    } else {
+      setPasswordModalIntent('close_screen');
+      setIsPasswordModalOpen(true);
+    }
+  };
+
+  const handleOpenScreenSuccess = (session: ActiveSession) => {
+    try {
+      localStorage.removeItem(SCREEN_LOCK_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setActiveAccount(session);
+    setIsUnlocked(true);
+    setIsScreenClosed(false);
+    triggerToast(`🔓 Layar aplikasi dibuka oleh Administrator (${session.username}).`);
+  };
+
   const handleUnlockSuccess = (session: ActiveSession) => {
+    if (passwordModalIntent === 'close_screen') {
+      setPasswordModalIntent('unlock_db');
+      performCloseScreen();
+      return;
+    }
     setActiveAccount(session);
     setIsUnlocked(true);
     triggerToast(`🔓 Kunci database dibuka! Masuk sebagai ${session.username} (${session.name}).`);
@@ -461,13 +435,16 @@ export default function App() {
       console.warn('Restore central sync notice:', e);
     }
 
-    syncToDriveIfConnected(restored);
     triggerToast('Database berhasil diterapkan dan disinkronkan ke Database Pusat.');
   };
 
   const handlePrintDirect = () => {
     window.print();
   };
+
+  if (isScreenClosed) {
+    return <AppScreenClosedView onOpenScreen={handleOpenScreenSuccess} />;
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
@@ -490,6 +467,7 @@ export default function App() {
           onOpenSettingsModal={() => setIsSettingsModalOpen(true)}
           isUnlocked={isUnlocked}
           onToggleLock={handleToggleLock}
+          onCloseScreen={handleRequestCloseScreen}
           onManualSave={handleManualSave}
           lastSavedTime={lastSavedTime}
           hasUnsavedChanges={hasUnsavedChanges}
@@ -747,29 +725,43 @@ export default function App() {
       {/* Modal Dialog for Account Authentication & Cloud Database Locking */}
       <PasswordModal
         isOpen={isPasswordModalOpen}
-        onClose={() => setIsPasswordModalOpen(false)}
+        onClose={() => {
+          setIsPasswordModalOpen(false);
+          setPasswordModalIntent('unlock_db');
+        }}
         onSuccess={handleUnlockSuccess}
         activeAccount={activeAccount}
         onLockDatabase={handleToggleLock}
+        intent={passwordModalIntent}
       />
 
-      {/* Unified Settings Modal (Pengaturan: Ekspor/Impor, Drive Backup, Keamanan Akun, Reset) */}
+      {/* Unified Settings Modal (Pengaturan: Drive SIBENSIN, Ekspor/Impor, Kunci & Layar, Reset) */}
       <SettingsModal
         isOpen={isSettingsModalOpen}
         onClose={() => setIsSettingsModalOpen(false)}
         yearlyStore={yearlyStore}
         onRestoreStore={handleRestoreStore}
         isUnlocked={isUnlocked}
-        onRequestUnlock={() => setIsPasswordModalOpen(true)}
+        onRequestUnlock={() => {
+          setPasswordModalIntent('unlock_db');
+          setIsPasswordModalOpen(true);
+        }}
         onManualSave={handleManualSave}
         isSavingCentral={isSavingCentral}
         lastSavedTime={lastSavedTime}
         activeAccount={activeAccount}
         onLockDatabase={handleToggleLock}
-        currentUser={currentUser}
-        onUserChange={setCurrentUser}
-        autoSyncEnabled={autoSyncEnabled}
-        onToggleAutoSync={handleToggleAutoSync}
+        onCloseScreen={handleRequestCloseScreen}
+        driveUser={driveUser}
+        driveToken={driveToken}
+        onDriveAuthSuccess={(user, token) => {
+          setDriveUser(user);
+          setDriveToken(token);
+        }}
+        onDriveAuthCleared={() => {
+          setDriveToken(null);
+          setDriveUser(null);
+        }}
       />
     </div>
   );

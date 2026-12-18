@@ -1,4 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
+import { getAuth } from 'firebase/auth';
 import {
   getFirestore,
   doc,
@@ -8,28 +9,32 @@ import {
   getDocFromServer,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { auth } from './googleDriveAuth';
 import { YearlyStore, DEFAULT_YEARLY_DATA } from '../data/bbmData';
 
-// Safe app and db initialization
-let app: any = null;
+// Safe app, auth, and db initialization
+let appInstance: any = null;
+let authInstance: any = null;
 let dbInstance: any = null;
 try {
-  app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-  if (firebaseConfig && firebaseConfig.firestoreDatabaseId) {
-    dbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  const config = firebaseConfig as Record<string, any>;
+  appInstance = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+  authInstance = getAuth(appInstance);
+  if (config && config.firestoreDatabaseId) {
+    dbInstance = getFirestore(appInstance, config.firestoreDatabaseId);
   } else {
-    dbInstance = getFirestore(app);
+    dbInstance = getFirestore(appInstance);
   }
 } catch (e) {
   console.warn('Firebase Firestore initialization warning:', e);
   try {
-    if (app) dbInstance = getFirestore(app);
+    if (appInstance) dbInstance = getFirestore(appInstance);
   } catch (err) {
     console.warn('Firestore fallback warning:', err);
   }
 }
 
+export const app = appInstance;
+export const auth = authInstance;
 export const db = dbInstance;
 
 export enum OperationType {
